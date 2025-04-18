@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="6dp"
+    android:background="#F5F5F5">
+    <Space
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.01" />
+    <!-- LineChart for plotting current vs time -->
+    <com.github.mikephil.charting.charts.LineChart
+        android:id="@+id/chart"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="7"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="#FFFFFF" />
+
+    <!-- Inputs for Time and Interval in the same row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="4dp"
+        android:padding="4dp"
+        android:background="#FFFFFF">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="4dp">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Time (seconds)"
+                android:textColor="#212121"
+                android:textSize="14sp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center_horizontal"
+                android:textStyle="bold" />
+            <EditText
+                android:id="@+id/time_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Enter time (e.g., 60)"
+                android:inputType="numberDecimal"
+                android:textColor="#212121"
+                android:textColorHint="#757575"
+                android:textSize="14sp"
+                android:padding="8dp"
+                android:background="@drawable/edittext_border_blue" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="4dp">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Interval (ms)"
+                android:textColor="#212121"
+                android:textSize="14sp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center_horizontal"
+                android:textStyle="bold" />
+            <EditText
+                android:id="@+id/interval_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Enter interval (e.g., 1000)"
+                android:inputType="number"
+                android:textColor="#212121"
+                android:textColorHint="#757575"
+                android:textSize="14sp"
+                android:padding="8dp"
+                android:background="@drawable/edittext_border_blue" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Input for Voltage -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="4dp"
+        android:padding="4dp"
+        android:background="#FFFFFF">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Voltage (V)"
+            android:textColor="#212121"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_horizontal"
+            android:textStyle="bold" />
+        <EditText
+            android:id="@+id/voltage_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Enter voltage (e.g., 0.5)"
+            android:inputType="numberDecimal"
+            android:textColor="#212121"
+            android:textColorHint="#757575"
+            android:textSize="14sp"
+            android:padding="8dp"
+            android:background="@drawable/edittext_border_blue" />
+    </LinearLayout>
+
+    <!-- Send Button -->
+    <Button
+        android:id="@+id/send_btn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Measure"
+        android:backgroundTint="#0288D1"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:fontFamily="sans-serif-medium"
+        android:padding="4dp"
+        android:layout_marginTop="4dp" />
+</LinearLayout>
