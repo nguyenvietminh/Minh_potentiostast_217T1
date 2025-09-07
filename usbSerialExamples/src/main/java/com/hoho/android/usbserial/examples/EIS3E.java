@@ -70,8 +70,8 @@ public class EIS3E extends Fragment {
     private int deviceId, portNum, baudRate;
     private int currentIndex = 0;
     private CompletableFuture<Void> sendFuture = null;
-    private List<DataPoint_eis3e> rawEntries = Collections.synchronizedList(new ArrayList<>());
-    private List<DataPoint_eis3e> entries = Collections.synchronizedList(new ArrayList<>());
+    private List<float[]> rawEntries = Collections.synchronizedList(new ArrayList<>());
+    private List<float[]> entries = Collections.synchronizedList(new ArrayList<>());
     private final BroadcastReceiver broadcastReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -417,10 +417,9 @@ public class EIS3E extends Fragment {
                 fos.write(header.getBytes());
 
                 synchronized (entries) {
-                    for (DataPoint_eis3e point : entries) {
+                    for (float[] point : entries) {
                         String line = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f,%.2f\n",
-                                point.getFrequency(), point.getReal(), point.getImag(),
-                                point.getMagnitude(), point.getPhase());
+                                point[0], point[1], point[2], point[3], point[4]);
                         fos.write(line.getBytes());
                     }
                 }
@@ -618,25 +617,25 @@ public class EIS3E extends Fragment {
 
                 synchronized (rawEntries) {
                     if (rawEntries.size() >= MAX_ENTRIES) rawEntries.remove(0);
-                    rawEntries.add(new DataPoint_eis3e(frequency, real, imag, magnitude, phase));
+                    rawEntries.add(new float[]{frequency, real, imag, magnitude, phase});
                 }
 
                 synchronized (rawEntries) {
                     if (rawEntries.size() >= 3) {
                         int size = rawEntries.size();
-                        DataPoint_eis3e prev = rawEntries.get(size - 3);
-                        DataPoint_eis3e curr = rawEntries.get(size - 2);
-                        DataPoint_eis3e next = rawEntries.get(size - 1);
+                        float[] prev = rawEntries.get(size - 3);
+                        float[] curr = rawEntries.get(size - 2);
+                        float[] next = rawEntries.get(size - 1);
 
-                        float filteredReal = (prev.getReal() + curr.getReal() + next.getReal()) / 3.0f;
-                        float filteredImag = (prev.getImag() + curr.getImag() + next.getImag()) / 3.0f;
-                        float filteredFrequency = next.getFrequency(); // Use latest frequency
+                        float filteredReal = (prev[1] + curr[1] + next[1]) / 3.0f;
+                        float filteredImag = (prev[2] + curr[2] + next[2]) / 3.0f;
+                        float filteredFrequency = next[0];
                         float filteredMagnitude = (float) (20 * Math.log10(Math.sqrt(filteredReal * filteredReal + filteredImag * filteredImag)));
-                        float filteredPhase = next.getPhase(); // Use latest phase
+                        float filteredPhase = next[4];
 
                         synchronized (entries) {
                             if (entries.size() >= MAX_ENTRIES) entries.remove(0);
-                            entries.add(new DataPoint_eis3e(filteredFrequency, filteredReal, filteredImag, filteredMagnitude, filteredPhase));
+                            entries.add(new float[]{filteredFrequency, filteredReal, filteredImag, filteredMagnitude, filteredPhase});
                             currentIndex++;
                         }
 
@@ -661,7 +660,7 @@ public class EIS3E extends Fragment {
 
         mainLooper.post(() -> {
             try {
-                List<DataPoint_eis3e> entriesCopy;
+                List<float[]> entriesCopy;
                 synchronized (entries) {
                     entriesCopy = new ArrayList<>(entries);
                 }
@@ -692,8 +691,8 @@ public class EIS3E extends Fragment {
 
                 if (isNyquistPlot) {
                     List<Entry> nyquistEntries = new ArrayList<>();
-                    for (DataPoint_eis3e point : entriesCopy) {
-                        nyquistEntries.add(point.toNyquistEntry());
+                    for (float[] point : entriesCopy) {
+                        nyquistEntries.add(new Entry(point[1], point[2]));
                     }
                     Collections.sort(nyquistEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
 
@@ -756,9 +755,9 @@ public class EIS3E extends Fragment {
                 } else {
                     List<Entry> magnitudeEntries = new ArrayList<>();
                     List<Entry> phaseEntries = new ArrayList<>();
-                    for (DataPoint_eis3e point : entriesCopy) {
-                        magnitudeEntries.add(point.toBodeMagnitudeEntry());
-                        phaseEntries.add(point.toBodePhaseEntry());
+                    for (float[] point : entriesCopy) {
+                        magnitudeEntries.add(new Entry(point[0], point[3]));
+                        phaseEntries.add(new Entry(point[0], point[4]));
                     }
                     Collections.sort(magnitudeEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
                     Collections.sort(phaseEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
