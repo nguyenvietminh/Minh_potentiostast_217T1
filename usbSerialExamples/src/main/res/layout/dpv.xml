@@ -173,7 +173,7 @@
             android:padding="8dp"
             android:background="@drawable/edittext_border_blue" />
     </LinearLayout>
-    <!-- Send Button -->
+    <!-- Send lllllButton -->
     <Button
         android:id="@+id/send_btn"
         android:layout_width="match_parent"
