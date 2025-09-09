@@ -235,7 +235,7 @@ public class SWV extends Fragment {
         xAxis.setValueFormatter(new ValueFormatter() {
             @Override
             public String getAxisLabel(float value, AxisBase axis) {
-                return String.format("%.2f V", value);
+                return String.format("%.2f mV", value);
             }
         });
 

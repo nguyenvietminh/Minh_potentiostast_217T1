@@ -4,10 +4,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -40,18 +37,19 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
+import com.github.mikephil.charting.BuildConfig;
 import com.github.mikephil.charting.charts.LineChart;
-import com.github.mikephil.charting.components.AxisBase;
 import com.github.mikephil.charting.components.XAxis;
-import com.github.mikephil.charting.components.YAxis;
 import com.github.mikephil.charting.data.Entry;
 import com.github.mikephil.charting.data.LineData;
 import com.github.mikephil.charting.data.LineDataSet;
-import com.github.mikephil.charting.formatter.ValueFormatter;
 import com.hoho.android.usbserial.driver.UsbSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,8 +68,9 @@ public class EIS3E extends Fragment {
     private int deviceId, portNum, baudRate;
     private int currentIndex = 0;
     private CompletableFuture<Void> sendFuture = null;
-    private List<float[]> rawEntries = Collections.synchronizedList(new ArrayList<>());
-    private List<float[]> entries = Collections.synchronizedList(new ArrayList<>());
+    private List<Entry> rawEntries = Collections.synchronizedList(new ArrayList<>());
+    private List<Entry> bodeMagnitudeEntries = Collections.synchronizedList(new ArrayList<>());
+    private List<Entry> bodePhaseEntries = Collections.synchronizedList(new ArrayList<>());
     private final BroadcastReceiver broadcastReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -84,9 +83,12 @@ public class EIS3E extends Fragment {
     };
     private final Handler mainLooper = new Handler(Looper.getMainLooper());
     private final ExecutorService executorService = Executors.newFixedThreadPool(2);
-    private LineChart chart;
-    private LineDataSet dataSet;
-    private LineDataSet phaseDataSet; // For Bode phase plot
+    private LineChart nyquistChart;
+    private LineChart bodeChart;
+    private LineDataSet nyquistDataSet;
+    private LineDataSet bodeMagnitudeDataSet;
+    private LineDataSet bodePhaseDataSet;
+    private List<Entry> entries = Collections.synchronizedList(new ArrayList<>());
     private StringBuilder dataBuffer = new StringBuilder(1024);
     private UsbSerialPort usbSerialPort;
     private UsbPermission usbPermission = UsbPermission.Unknown;
@@ -94,7 +96,6 @@ public class EIS3E extends Fragment {
     private long lastChartUpdate = 0;
     private static final long CHART_UPDATE_INTERVAL = 100; // 100ms
     private boolean isReading = false;
-    private boolean isNyquistPlot = true; // Default to Nyquist plot
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -110,9 +111,15 @@ public class EIS3E extends Fragment {
         synchronized (entries) {
             entries.clear();
         }
+        synchronized (bodeMagnitudeEntries) {
+            bodeMagnitudeEntries.clear();
+        }
+        synchronized (bodePhaseEntries) {
+            bodePhaseEntries.clear();
+        }
         currentIndex = 0;
         dataBuffer.setLength(0);
-        Log.d(TAG, "Cleared rawEntries, entries, and dataBuffer on create");
+        Log.d(TAG, "Cleared rawEntries, entries, bodeMagnitudeEntries, bodePhaseEntries, and dataBuffer on create");
     }
 
     @Override
@@ -160,187 +167,156 @@ public class EIS3E extends Fragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.eis3e, container, false);
-        chart = view.findViewById(R.id.chart);
-        if (chart == null) {
-            Log.e(TAG, "UI elements missing: chart=" + (chart == null));
+        nyquistChart = view.findViewById(R.id.nyquist_chart);
+        bodeChart = view.findViewById(R.id.bode_chart);
+        EditText startFreqEdit = view.findViewById(R.id.start_freq);
+        EditText endFreqEdit = view.findViewById(R.id.end_freq);
+        EditText numPointsEdit = view.findViewById(R.id.num_points);
+        EditText numScansEdit = view.findViewById(R.id.num_scans);
+        RadioGroup freqModeGroup = view.findViewById(R.id.freq_mode_group);
+        RadioGroup electrodeModeGroup = view.findViewById(R.id.electrode_mode_group);
+        Button sendBtn = view.findViewById(R.id.send_btn);
+
+        if (nyquistChart == null || bodeChart == null || startFreqEdit == null || endFreqEdit == null ||
+                numPointsEdit == null || numScansEdit == null || freqModeGroup == null ||
+                electrodeModeGroup == null || sendBtn == null) {
+            Log.e(TAG, "UI elements missing");
             return view;
         }
-        setupChart();
-
-        // Initialize input fields
-        EditText startFreq = view.findViewById(R.id.start_freq);
-        EditText endFreq = view.findViewById(R.id.end_freq);
-        EditText numPoints = view.findViewById(R.id.num_points);
-        EditText numScans = view.findViewById(R.id.num_scans);
-        RadioGroup freqModeGroup = view.findViewById(R.id.freq_mode_group);
-        Button sendBtn = view.findViewById(R.id.send_btn);
-        RadioGroup plotTypeGroup = view.findViewById(R.id.plot_type_group);
+        setupCharts();
 
         sendBtn.setOnClickListener(v -> {
-            String command = formatCommand(startFreq, endFreq, numPoints, numScans, freqModeGroup);
-            if (command != null) {
-                send(command);
-            }
-        });
+            String startFreq = startFreqEdit.getText().toString().trim();
+            String endFreq = endFreqEdit.getText().toString().trim();
+            String numPoints = numPointsEdit.getText().toString().trim();
+            String numScans = numScansEdit.getText().toString().trim();
+            int freqMode = freqModeGroup.getCheckedRadioButtonId() == R.id.sweep_mode ? 0 : 1;
+            int electrodeMode = electrodeModeGroup.getCheckedRadioButtonId() == R.id.two_electrode_mode ? 2 : 3;
 
-        // Setup plot type switcher
-        plotTypeGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            isNyquistPlot = checkedId == R.id.nyquist_mode;
-            setupChart();
-            updateChart();
-            Log.d(TAG, "Switched to " + (isNyquistPlot ? "Nyquist" : "Bode") + " plot");
+            // Validate inputs
+            if (startFreq.isEmpty() || endFreq.isEmpty() || numPoints.isEmpty() || numScans.isEmpty()) {
+                Toast.makeText(getActivity(), "Please fill all fields", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            try {
+                float start = Float.parseFloat(startFreq);
+                float end = Float.parseFloat(endFreq);
+                int points = Integer.parseInt(numPoints);
+                int scans = Integer.parseInt(numScans);
+
+                if (start <= 0 || end <= start || points <= 0 || scans <= 0) {
+                    Toast.makeText(getActivity(), "Invalid input values", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                // Format command: 2#startFreq?endFreq/numPoints|numScans$freqMode! or 3#...
+                String command = String.format(Locale.US, "%d#%.0f?%.0f/%d|%d$%d!",
+                        electrodeMode, start, end, points, scans, freqMode);
+                send(command);
+            } catch (NumberFormatException e) {
+                Toast.makeText(getActivity(), "Invalid number format", Toast.LENGTH_SHORT).show();
+            }
         });
 
         return view;
     }
 
-    private String formatCommand(EditText startFreq, EditText endFreq, EditText numPoints, EditText numScans, RadioGroup freqModeGroup) {
-        try {
-            String mode = "3";
-            String startFreqStr = startFreq.getText().toString().trim();
-            if (startFreqStr.isEmpty()) {
-                Toast.makeText(getActivity(), "Start frequency is required", Toast.LENGTH_SHORT).show();
-                return null;
+    private void setupCharts() {
+        // Setup Nyquist Chart
+        nyquistChart.getDescription().setText("Nyquist Plot");
+        nyquistChart.setTouchEnabled(true);
+        nyquistChart.setDragEnabled(true);
+        nyquistChart.setScaleEnabled(true);
+        nyquistChart.setPinchZoom(true);
+
+        XAxis nyquistXAxis = nyquistChart.getXAxis();
+        nyquistXAxis.setPosition(XAxis.XAxisPosition.BOTTOM);
+        nyquistXAxis.setDrawGridLines(true);
+        nyquistXAxis.setLabelCount(5, true);
+        nyquistXAxis.setAxisMinimum(0f);
+        nyquistXAxis.setAxisMaximum(10f);
+
+        nyquistChart.getAxisLeft().setDrawGridLines(true);
+        nyquistChart.getAxisLeft().setLabelCount(5, true);
+        nyquistChart.getAxisLeft().setAxisMinimum(-5f);
+        nyquistChart.getAxisLeft().setAxisMaximum(5f);
+        nyquistChart.getAxisRight().setEnabled(false);
+
+        nyquistDataSet = new LineDataSet(entries, "Nyquist Data");
+        nyquistDataSet.setDrawCircles(true);
+        nyquistDataSet.setCircleRadius(3f);
+        nyquistDataSet.setColor(Color.RED);
+        nyquistDataSet.setCircleColor(Color.RED);
+        nyquistDataSet.setDrawValues(false);
+        nyquistDataSet.setMode(LineDataSet.Mode.LINEAR);
+        nyquistChart.setData(new LineData(nyquistDataSet));
+        nyquistChart.invalidate();
+
+        // Setup Bode Chart
+        bodeChart.getDescription().setText("Bode Plot");
+        bodeChart.setTouchEnabled(true);
+        bodeChart.setDragEnabled(true);
+        bodeChart.setScaleEnabled(true);
+        bodeChart.setPinchZoom(true);
+
+        XAxis bodeXAxis = bodeChart.getXAxis();
+        bodeXAxis.setPosition(XAxis.XAxisPosition.BOTTOM);
+        bodeXAxis.setDrawGridLines(true);
+        bodeXAxis.setLabelCount(5, true);
+        bodeXAxis.setAxisMinimum(0f);
+        bodeXAxis.setAxisMaximum(10000f);
+        bodeXAxis.setValueFormatter(new com.github.mikephil.charting.formatter.ValueFormatter() {
+            @Override
+            public String getFormattedValue(float value) {
+                return String.format(Locale.US, "%.0f Hz", value);
             }
-            float startFreqValue = Float.parseFloat(startFreqStr);
-            if (startFreqValue <= 0) {
-                Toast.makeText(getActivity(), "Start frequency must be positive", Toast.LENGTH_SHORT).show();
-                return null;
+        });
+
+        bodeChart.getAxisLeft().setDrawGridLines(true);
+        bodeChart.getAxisLeft().setLabelCount(5, true);
+        bodeChart.getAxisLeft().setAxisMinimum(0f);
+        bodeChart.getAxisLeft().setAxisMaximum(100f);
+        bodeChart.getAxisLeft().setValueFormatter(new com.github.mikephil.charting.formatter.ValueFormatter() {
+            @Override
+            public String getFormattedValue(float value) {
+                return String.format(Locale.US, "%.0f Ω", value);
             }
+        });
 
-            String endFreqStr = endFreq.getText().toString().trim();
-            if (endFreqStr.isEmpty()) {
-                Toast.makeText(getActivity(), "End frequency is required", Toast.LENGTH_SHORT).show();
-                return null;
+        bodeChart.getAxisRight().setEnabled(true);
+        bodeChart.getAxisRight().setDrawGridLines(true);
+        bodeChart.getAxisRight().setLabelCount(5, true);
+        bodeChart.getAxisRight().setAxisMinimum(-180f);
+        bodeChart.getAxisRight().setAxisMaximum(180f);
+        bodeChart.getAxisRight().setValueFormatter(new com.github.mikephil.charting.formatter.ValueFormatter() {
+            @Override
+            public String getFormattedValue(float value) {
+                return String.format(Locale.US, "%.0f °", value);
             }
-            float endFreqValue = Float.parseFloat(endFreqStr);
-            if (endFreqValue <= startFreqValue) {
-                Toast.makeText(getActivity(), "End frequency must be greater than start frequency", Toast.LENGTH_SHORT).show();
-                return null;
-            }
+        });
 
-            String numPointsStr = numPoints.getText().toString().trim();
-            if (numPointsStr.isEmpty()) {
-                Toast.makeText(getActivity(), "Number of points is required", Toast.LENGTH_SHORT).show();
-                return null;
-            }
-            int numPointsValue = Integer.parseInt(numPointsStr);
-            if (numPointsValue <= 0) {
-                Toast.makeText(getActivity(), "Number of points must be positive", Toast.LENGTH_SHORT).show();
-                return null;
-            }
+        bodeMagnitudeDataSet = new LineDataSet(bodeMagnitudeEntries, "Impedance");
+        bodeMagnitudeDataSet.setColor(Color.BLUE);
+        bodeMagnitudeDataSet.setDrawCircles(true);
+        bodeMagnitudeDataSet.setCircleRadius(3f);
+        bodeMagnitudeDataSet.setCircleColor(Color.BLUE);
+        bodeMagnitudeDataSet.setDrawValues(false);
+        bodeMagnitudeDataSet.setMode(LineDataSet.Mode.LINEAR);
+        bodeMagnitudeDataSet.setAxisDependency(com.github.mikephil.charting.components.YAxis.AxisDependency.LEFT);
 
-            String numScansStr = numScans.getText().toString().trim();
-            if (numScansStr.isEmpty()) {
-                Toast.makeText(getActivity(), "Number of scans is required", Toast.LENGTH_SHORT).show();
-                return null;
-            }
-            int numScansValue = Integer.parseInt(numScansStr);
-            if (numScansValue <= 0) {
-                Toast.makeText(getActivity(), "Number of scans must be positive", Toast.LENGTH_SHORT).show();
-                return null;
-            }
+        bodePhaseDataSet = new LineDataSet(bodePhaseEntries, "Phase");
+        bodePhaseDataSet.setColor(Color.GREEN);
+        bodePhaseDataSet.setDrawCircles(true);
+        bodePhaseDataSet.setCircleRadius(3f);
+        bodePhaseDataSet.setCircleColor(Color.GREEN);
+        bodePhaseDataSet.setDrawValues(false);
+        bodePhaseDataSet.setMode(LineDataSet.Mode.LINEAR);
+        bodePhaseDataSet.setAxisDependency(com.github.mikephil.charting.components.YAxis.AxisDependency.RIGHT);
 
-            int freqMode = freqModeGroup.getCheckedRadioButtonId() == R.id.log_mode ? 0 : 1;
-            String command = String.format(Locale.US, "%s#%.2f?%.2f/%d|%d$%d!",
-                    mode, startFreqValue, endFreqValue, numPointsValue, numScansValue, freqMode);
-            Log.d(TAG, "Formatted command: " + command);
-            return command;
-        } catch (NumberFormatException e) {
-            Toast.makeText(getActivity(), "Invalid input format", Toast.LENGTH_SHORT).show();
-            Log.e(TAG, "Error formatting command: " + e.getMessage());
-            return null;
-        }
-    }
-
-    private void setupChart() {
-        chart.clear();
-        chart.getDescription().setEnabled(true);
-        chart.setTouchEnabled(true);
-        chart.setDragEnabled(true);
-        chart.setScaleEnabled(true);
-        chart.setPinchZoom(true);
-
-        XAxis xAxis = chart.getXAxis();
-        xAxis.setPosition(XAxis.XAxisPosition.BOTTOM);
-        xAxis.setDrawGridLines(true);
-        xAxis.setLabelCount(5, true);
-
-        YAxis leftAxis = chart.getAxisLeft();
-        leftAxis.setDrawGridLines(true);
-        leftAxis.setLabelCount(5, true);
-        chart.getAxisRight().setEnabled(false);
-
-        if (isNyquistPlot) {
-            chart.getDescription().setText("Nyquist Plot (Z' vs Z'')");
-            xAxis.setValueFormatter(new ValueFormatter() {
-                @Override
-                public String getAxisLabel(float value, AxisBase axis) {
-                    return String.format("%.1f Ω", value);
-                }
-            });
-            leftAxis.setValueFormatter(new ValueFormatter() {
-                @Override
-                public String getAxisLabel(float value, AxisBase axis) {
-                    return String.format("%.1f Ω", value);
-                }
-            });
-            dataSet = new LineDataSet(new ArrayList<>(), "Nyquist Data (Z', Z'')");
-            dataSet.setDrawCircles(true);
-            dataSet.setCircleRadius(3f);
-            dataSet.setColor(Color.RED);
-            dataSet.setCircleColor(Color.RED);
-            dataSet.setDrawValues(false);
-            dataSet.setMode(LineDataSet.Mode.LINEAR);
-            chart.setData(new LineData(dataSet));
-        } else {
-            chart.getDescription().setText("Bode Plot");
-            xAxis.setValueFormatter(new ValueFormatter() {
-                @Override
-                public String getAxisLabel(float value, AxisBase axis) {
-                    return String.format("%.0f Hz", value);
-                }
-            });
-            leftAxis.setValueFormatter(new ValueFormatter() {
-                @Override
-                public String getAxisLabel(float value, AxisBase axis) {
-                    return String.format("%.1f dB", value);
-                }
-            });
-            YAxis rightAxis = chart.getAxisRight();
-            rightAxis.setEnabled(true);
-            rightAxis.setDrawGridLines(true);
-            rightAxis.setLabelCount(5, true);
-            rightAxis.setValueFormatter(new ValueFormatter() {
-                @Override
-                public String getAxisLabel(float value, AxisBase axis) {
-                    return String.format("%.0f °", value);
-                }
-            });
-
-            dataSet = new LineDataSet(new ArrayList<>(), "Magnitude (dB)");
-            dataSet.setColor(Color.BLUE);
-            dataSet.setDrawCircles(true);
-            dataSet.setCircleRadius(3f);
-            dataSet.setCircleColor(Color.BLUE);
-            dataSet.setDrawValues(false);
-            dataSet.setMode(LineDataSet.Mode.LINEAR);
-            dataSet.setAxisDependency(YAxis.AxisDependency.LEFT);
-
-            phaseDataSet = new LineDataSet(new ArrayList<>(), "Phase (°)");
-            phaseDataSet.setColor(Color.RED);
-            phaseDataSet.setDrawCircles(true);
-            phaseDataSet.setCircleRadius(3f);
-            phaseDataSet.setCircleColor(Color.RED);
-            phaseDataSet.setDrawValues(false);
-            phaseDataSet.setMode(LineDataSet.Mode.LINEAR);
-            phaseDataSet.setAxisDependency(YAxis.AxisDependency.RIGHT);
-
-            LineData lineData = new LineData(dataSet, phaseDataSet);
-            chart.setData(lineData);
-        }
-
-        chart.invalidate();
+        LineData bodeData = new LineData(bodeMagnitudeDataSet, bodePhaseDataSet);
+        bodeChart.setData(bodeData);
+        bodeChart.invalidate();
     }
 
     @Override
@@ -359,10 +335,17 @@ public class EIS3E extends Fragment {
                 synchronized (entries) {
                     entries.clear();
                 }
+                synchronized (bodeMagnitudeEntries) {
+                    bodeMagnitudeEntries.clear();
+                }
+                synchronized (bodePhaseEntries) {
+                    bodePhaseEntries.clear();
+                }
                 dataBuffer.setLength(0);
                 currentIndex = 0;
-                Log.d(TAG, "Cleared rawEntries, entries, dataBuffer, and reset currentIndex");
-                updateChart();
+
+                Log.d(TAG, "Cleared rawEntries, entries, bodeMagnitudeEntries, bodePhaseEntries, and dataBuffer");
+                updateCharts();
             }
             return true;
         } else if (id == R.id.send_break) {
@@ -408,19 +391,27 @@ public class EIS3E extends Fragment {
 
         try {
             String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-            String fileName = (isNyquistPlot ? "NyquistData_" : "BodeData_") + timestamp + ".csv";
+            String fileName = "EIS_Bode_Data_" + timestamp + ".csv";
             File directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             File file = new File(directory, fileName);
 
             try (FileOutputStream fos = new FileOutputStream(file)) {
-                String header = "Frequency,Real,Imag,Magnitude(dB),Phase\n";
+                String header = "Frequency,Impedance,Phase,Real,Imag\n";
                 fos.write(header.getBytes());
 
                 synchronized (entries) {
-                    for (float[] point : entries) {
-                        String line = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f,%.2f\n",
-                                point[0], point[1], point[2], point[3], point[4]);
-                        fos.write(line.getBytes());
+                    synchronized (bodeMagnitudeEntries) {
+                        synchronized (bodePhaseEntries) {
+                            for (int i = 0; i < entries.size() && i < bodeMagnitudeEntries.size() && i < bodePhaseEntries.size(); i++) {
+                                Entry nyquistEntry = entries.get(i);
+                                Entry magnitudeEntry = bodeMagnitudeEntries.get(i);
+                                Entry phaseEntry = bodePhaseEntries.get(i);
+                                String line = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f,%.2f\n",
+                                        magnitudeEntry.getX(), magnitudeEntry.getY(), phaseEntry.getY(),
+                                        nyquistEntry.getX(), nyquistEntry.getY());
+                                fos.write(line.getBytes());
+                            }
+                        }
                     }
                 }
 
@@ -504,35 +495,18 @@ public class EIS3E extends Fragment {
     private void send(String str) {
         if (!connected || usbSerialPort == null || getActivity() == null) {
             if (isUiAvailable()) {
-                mainLooper.post(() -> Toast.makeText(getActivity(), "Not connected to device", Toast.LENGTH_SHORT).show());
+                mainLooper.post(() -> Toast.makeText(getActivity(), "Not connected or USB port not initialized", Toast.LENGTH_SHORT).show());
             }
-            return;
-        }
-        if (str == null || str.trim().isEmpty()) {
-            if (isUiAvailable()) {
-                mainLooper.post(() -> Toast.makeText(getActivity(), "Invalid or empty command", Toast.LENGTH_SHORT).show());
-            }
-            Log.d(TAG, "Send failed: Empty or null command");
             return;
         }
         sendFuture = CompletableFuture.runAsync(() -> {
-            int retries = 3;
-            while (retries > 0) {
-                try {
-                    Log.d(TAG, "Sending data: " + str);
-                    byte[] data = str.getBytes();
-                    usbSerialPort.write(data, WRITE_WAIT_MILLIS);
-                    Log.d(TAG, "Data sent successfully");
-                    return;
-                } catch (Exception e) {
-                    retries--;
-                    Log.e(TAG, "Send error, retries left: " + retries + ", error: " + e.getMessage());
-                    if (retries == 0 && isUiAvailable()) {
-                        mainLooper.post(() -> Toast.makeText(getActivity(), "Send failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-                    }
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ignored) {}
+            try {
+                Log.d(TAG, "Sending data: " + str);
+                byte[] data = (str + '\n').getBytes();
+                usbSerialPort.write(data, WRITE_WAIT_MILLIS);
+            } catch (Exception e) {
+                if (isUiAvailable()) {
+                    mainLooper.post(() -> onRunError(e));
                 }
             }
         }, executorService);
@@ -546,7 +520,7 @@ public class EIS3E extends Fragment {
             return;
         }
         try {
-            byte[] buffer = new byte[1024];
+            byte[] buffer = new byte[128];
             int len = usbSerialPort.read(buffer, READ_WAIT_MILLIS);
             receive(buffer, len);
         } catch (IOException e) {
@@ -571,7 +545,7 @@ public class EIS3E extends Fragment {
 
     private void receive(byte[] data, int len) {
         if (data.length == 0 || len == 0 || !isUiAvailable()) return;
-        String receivedText = new String(data, 0, len).replaceAll("[^\\x20-\\x7E\\n;]", "");
+        String receivedText = new String(data, 0, len).replaceAll("[^\\x20-\\x7E\\n]", "");
         if (receivedText.isEmpty()) return;
 
         if (dataBuffer.length() > MAX_BUFFER_SIZE) {
@@ -592,12 +566,12 @@ public class EIS3E extends Fragment {
             if (line.equals("a")) {
                 Log.d(TAG, "Received echo: " + line);
                 if (sendFuture != null) {
-                    sendFuture.thenRun(this::updateChart);
+                    sendFuture.thenRun(this::updateCharts);
                     sendFuture = null;
                 }
                 continue;
             }
-            if (!line.matches("-?\\d+\\.\\d{2,};-?\\d+\\.\\d{2,};-?\\d+\\.\\d{2,}")) {
+            if (!line.matches("-?\\d+\\.\\d*;-?\\d+\\.\\d*;-?\\d+\\.\\d*")) {
                 Log.d(TAG, "Invalid data format: " + line);
                 continue;
             }
@@ -607,39 +581,45 @@ public class EIS3E extends Fragment {
                     Log.d(TAG, "Invalid data parts: " + line);
                     continue;
                 }
-                float frequency = Float.parseFloat(parts[0].trim());
+                float fre = Float.parseFloat(parts[0].trim());
                 float impedance = Float.parseFloat(parts[1].trim());
                 float phase = Float.parseFloat(parts[2].trim());
 
-                float real = (float) (impedance * Math.cos(Math.toRadians(phase)) * 1.07);
+                float real = (float) (impedance * Math.cos(Math.toRadians(phase)));
                 float imag = (float) (impedance * Math.sin(Math.toRadians(phase)));
-                float magnitude = (float) (20 * Math.log10(Math.sqrt(real * real + imag * imag)));
 
                 synchronized (rawEntries) {
                     if (rawEntries.size() >= MAX_ENTRIES) rawEntries.remove(0);
-                    rawEntries.add(new float[]{frequency, real, imag, magnitude, phase});
+                    rawEntries.add(new Entry(real, imag));
                 }
 
                 synchronized (rawEntries) {
                     if (rawEntries.size() >= 3) {
                         int size = rawEntries.size();
-                        float[] prev = rawEntries.get(size - 3);
-                        float[] curr = rawEntries.get(size - 2);
-                        float[] next = rawEntries.get(size - 1);
+                        Entry prev = rawEntries.get(size - 3);
+                        Entry curr = rawEntries.get(size - 2);
+                        Entry next = rawEntries.get(size - 1);
 
-                        float filteredReal = (prev[1] + curr[1] + next[1]) / 3.0f;
-                        float filteredImag = (prev[2] + curr[2] + next[2]) / 3.0f;
-                        float filteredFrequency = next[0];
-                        float filteredMagnitude = (float) (20 * Math.log10(Math.sqrt(filteredReal * filteredReal + filteredImag * filteredImag)));
-                        float filteredPhase = next[4];
+                        float filteredReal = (prev.getX() + curr.getX() + next.getX()) / 3.0f;
+                        float filteredImag = (prev.getY() + curr.getY() + next.getY()) / 3.0f;
 
                         synchronized (entries) {
                             if (entries.size() >= MAX_ENTRIES) entries.remove(0);
-                            entries.add(new float[]{filteredFrequency, filteredReal, filteredImag, filteredMagnitude, filteredPhase});
-                            currentIndex++;
+                            entries.add(new Entry(filteredReal, filteredImag));
                         }
 
-                        mainLooper.post(this::updateChart);
+                        synchronized (bodeMagnitudeEntries) {
+                            if (bodeMagnitudeEntries.size() >= MAX_ENTRIES) bodeMagnitudeEntries.remove(0);
+                            bodeMagnitudeEntries.add(new Entry(fre, impedance));
+                        }
+
+                        synchronized (bodePhaseEntries) {
+                            if (bodePhaseEntries.size() >= MAX_ENTRIES) bodePhaseEntries.remove(0);
+                            bodePhaseEntries.add(new Entry(fre, phase));
+                        }
+
+                        currentIndex++;
+                        mainLooper.post(this::updateCharts);
                     }
                 }
 
@@ -652,7 +632,7 @@ public class EIS3E extends Fragment {
         }
     }
 
-    private void updateChart() {
+    private void updateCharts() {
         if (!isUiAvailable()) return;
         long currentTime = System.currentTimeMillis();
         if (currentTime - lastChartUpdate < CHART_UPDATE_INTERVAL) return;
@@ -660,46 +640,29 @@ public class EIS3E extends Fragment {
 
         mainLooper.post(() -> {
             try {
-                List<float[]> entriesCopy;
+                // Update Nyquist Chart
+                List<Entry> nyquistEntriesCopy;
                 synchronized (entries) {
-                    entriesCopy = new ArrayList<>(entries);
+                    nyquistEntriesCopy = new ArrayList<>(entries);
+                    Collections.sort(nyquistEntriesCopy, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
                 }
 
-                if (entriesCopy.isEmpty()) {
-                    Log.d(TAG, "No data to plot, resetting chart to default range");
-                    if (isNyquistPlot) {
-                        chart.getXAxis().setAxisMinimum(-1f);
-                        chart.getXAxis().setAxisMaximum(1f);
-                        chart.getAxisLeft().setAxisMinimum(-1f);
-                        chart.getAxisLeft().setAxisMaximum(1f);
-                    } else {
-                        chart.getXAxis().setAxisMinimum(0f);
-                        chart.getXAxis().setAxisMaximum(1000f);
-                        chart.getAxisLeft().setAxisMinimum(0f);
-                        chart.getAxisLeft().setAxisMaximum(100f);
-                        chart.getAxisRight().setAxisMinimum(-90f);
-                        chart.getAxisRight().setAxisMaximum(90f);
-                    }
-                    dataSet.setValues(new ArrayList<>());
-                    if (!isNyquistPlot) phaseDataSet.setValues(new ArrayList<>());
-                    chart.getData().notifyDataChanged();
-                    chart.notifyDataSetChanged();
-                    chart.fitScreen();
-                    chart.invalidate();
-                    return;
-                }
-
-                if (isNyquistPlot) {
-                    List<Entry> nyquistEntries = new ArrayList<>();
-                    for (float[] point : entriesCopy) {
-                        nyquistEntries.add(new Entry(point[1], point[2]));
-                    }
-                    Collections.sort(nyquistEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
-
-                    float minReal = nyquistEntries.get(0).getX();
-                    float maxReal = nyquistEntries.get(nyquistEntries.size() - 1).getX();
-                    float minImag = Collections.min(nyquistEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
-                    float maxImag = Collections.max(nyquistEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                if (nyquistEntriesCopy.isEmpty()) {
+                    Log.d(TAG, "No data for Nyquist plot, resetting to default range");
+                    nyquistChart.getXAxis().setAxisMinimum(-1f);
+                    nyquistChart.getXAxis().setAxisMaximum(1f);
+                    nyquistChart.getAxisLeft().setAxisMinimum(-1f);
+                    nyquistChart.getAxisLeft().setAxisMaximum(1f);
+                    nyquistDataSet.setValues(new ArrayList<>());
+                    nyquistChart.getData().notifyDataChanged();
+                    nyquistChart.notifyDataSetChanged();
+                    nyquistChart.fitScreen();
+                    nyquistChart.invalidate();
+                } else {
+                    float minReal = nyquistEntriesCopy.get(0).getX();
+                    float maxReal = nyquistEntriesCopy.get(nyquistEntriesCopy.size() - 1).getX();
+                    float minImag = Collections.min(nyquistEntriesCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                    float maxImag = Collections.max(nyquistEntriesCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
 
                     float realRange = maxReal - minReal;
                     float imagRange = maxImag - minImag;
@@ -741,82 +704,130 @@ public class EIS3E extends Fragment {
                         maxImag = minImag + 0.01f;
                     }
 
-                    dataSet.setValues(nyquistEntries);
-                    chart.getXAxis().setAxisMinimum(minReal);
-                    chart.getXAxis().setAxisMaximum(maxReal);
-                    chart.getAxisLeft().setAxisMinimum(minImag);
-                    chart.getAxisLeft().setAxisMaximum(maxImag);
-                    chart.getData().notifyDataChanged();
-                    chart.notifyDataSetChanged();
-                    chart.fitScreen();
-                    chart.setVisibleXRangeMaximum(maxReal - minReal);
-                    chart.setVisibleYRangeMaximum(maxImag - minImag, chart.getAxisLeft().getAxisDependency());
-                    chart.moveViewToX(minReal);
-                } else {
-                    List<Entry> magnitudeEntries = new ArrayList<>();
-                    List<Entry> phaseEntries = new ArrayList<>();
-                    for (float[] point : entriesCopy) {
-                        magnitudeEntries.add(new Entry(point[0], point[3]));
-                        phaseEntries.add(new Entry(point[0], point[4]));
-                    }
-                    Collections.sort(magnitudeEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
-                    Collections.sort(phaseEntries, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
+                    nyquistDataSet.setValues(nyquistEntriesCopy);
+                    nyquistChart.getData().notifyDataChanged();
+                    nyquistChart.getXAxis().setAxisMinimum(minReal);
+                    nyquistChart.getXAxis().setAxisMaximum(maxReal);
+                    nyquistChart.getAxisLeft().setAxisMinimum(minImag);
+                    nyquistChart.getAxisLeft().setAxisMaximum(maxImag);
+                    nyquistChart.notifyDataSetChanged();
+                    nyquistChart.fitScreen();
+                    nyquistChart.setVisibleXRangeMaximum(maxReal - minReal);
+                    nyquistChart.setVisibleYRangeMaximum(maxImag - minImag, nyquistChart.getAxisLeft().getAxisDependency());
+                    nyquistChart.moveViewToX(minReal);
+                    nyquistChart.invalidate();
+                }
 
-                    float minFreq = magnitudeEntries.get(0).getX();
-                    float maxFreq = magnitudeEntries.get(magnitudeEntries.size() - 1).getX();
-                    float minMag = Collections.min(magnitudeEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
-                    float maxMag = Collections.max(magnitudeEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
-                    float minPhase = Collections.min(phaseEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
-                    float maxPhase = Collections.max(phaseEntries, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                // Update Bode Chart
+                List<Entry> bodeMagnitudeCopy;
+                List<Entry> bodePhaseCopy;
+                synchronized (bodeMagnitudeEntries) {
+                    bodeMagnitudeCopy = new ArrayList<>(bodeMagnitudeEntries);
+                    Collections.sort(bodeMagnitudeCopy, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
+                }
+                synchronized (bodePhaseEntries) {
+                    bodePhaseCopy = new ArrayList<>(bodePhaseEntries);
+                    Collections.sort(bodePhaseCopy, (e1, e2) -> Float.compare(e1.getX(), e2.getX()));
+                }
+
+                if (bodeMagnitudeCopy.isEmpty() || bodePhaseCopy.isEmpty()) {
+                    Log.d(TAG, "No data for Bode plot, resetting to default range");
+                    bodeChart.getXAxis().setAxisMinimum(0f);
+                    bodeChart.getXAxis().setAxisMaximum(10000f);
+                    bodeChart.getAxisLeft().setAxisMinimum(0f);
+                    bodeChart.getAxisLeft().setAxisMaximum(100f);
+                    bodeChart.getAxisRight().setAxisMinimum(-180f);
+                    bodeChart.getAxisRight().setAxisMaximum(180f);
+                    bodeMagnitudeDataSet.setValues(new ArrayList<>());
+                    bodePhaseDataSet.setValues(new ArrayList<>());
+                    bodeChart.getData().notifyDataChanged();
+                    bodeChart.notifyDataSetChanged();
+                    bodeChart.fitScreen();
+                    bodeChart.invalidate();
+                } else {
+                    float minFreq = bodeMagnitudeCopy.get(0).getX();
+                    float maxFreq = bodeMagnitudeCopy.get(bodeMagnitudeCopy.size() - 1).getX();
+                    float minImpedance = Collections.min(bodeMagnitudeCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                    float maxImpedance = Collections.max(bodeMagnitudeCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                    float minPhase = Collections.min(bodePhaseCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
+                    float maxPhase = Collections.max(bodePhaseCopy, (e1, e2) -> Float.compare(e1.getY(), e2.getY())).getY();
 
                     float freqRange = maxFreq - minFreq;
-                    float magRange = maxMag - minMag;
+                    float impedanceRange = maxImpedance - minImpedance;
                     float phaseRange = maxPhase - minPhase;
                     float padding = 0.15f;
                     float freqPadding = Math.max(freqRange * padding, 0.1f);
-                    float magPadding = Math.max(magRange * padding, 0.1f);
+                    float impedancePadding = Math.max(impedanceRange * padding, 0.1f);
                     float phasePadding = Math.max(phaseRange * padding, 0.1f);
 
                     if (freqRange == 0) {
-                        minFreq = Math.max(0.1f, minFreq - 1f);
+                        minFreq -= 1f;
                         maxFreq += 1f;
+                        freqPadding = 0.1f;
                     }
-                    if (magRange == 0) {
-                        minMag -= 1f;
-                        maxMag += 1f;
+                    if (impedanceRange == 0) {
+                        minImpedance -= 1f;
+                        maxImpedance += 1f;
+                        impedancePadding = 0.1f;
                     }
                     if (phaseRange == 0) {
-                        minPhase -= 1f;
-                        maxPhase += 1f;
+                        minPhase -= 10f;
+                        maxPhase += 10f;
+                        phasePadding = 0.1f;
                     }
 
-                    minFreq = Math.max(0.1f, minFreq - freqPadding);
+                    minFreq -= freqPadding;
                     maxFreq += freqPadding;
-                    minMag -= magPadding;
-                    maxMag += magPadding;
+                    minImpedance -= impedancePadding;
+                    maxImpedance += impedancePadding;
                     minPhase -= phasePadding;
                     maxPhase += phasePadding;
 
-                    dataSet.setValues(magnitudeEntries);
-                    phaseDataSet.setValues(phaseEntries);
-                    chart.getXAxis().setAxisMinimum(minFreq);
-                    chart.getXAxis().setAxisMaximum(maxFreq);
-                    chart.getAxisLeft().setAxisMinimum(minMag);
-                    chart.getAxisLeft().setAxisMaximum(maxMag);
-                    chart.getAxisRight().setAxisMinimum(minPhase);
-                    chart.getAxisRight().setAxisMaximum(maxPhase);
-                    chart.getData().notifyDataChanged();
-                    chart.notifyDataSetChanged();
-                    chart.fitScreen();
-                    chart.setVisibleXRangeMaximum(maxFreq - minFreq);
-                    chart.setVisibleYRangeMaximum(maxMag - minMag, YAxis.AxisDependency.LEFT);
-                    chart.setVisibleYRangeMaximum(maxPhase - minPhase, YAxis.AxisDependency.RIGHT);
-                    chart.moveViewToX(minFreq);
-                }
+                    if (minFreq > maxFreq) {
+                        float temp = minFreq;
+                        minFreq = maxFreq;
+                        maxFreq = temp;
+                    }
+                    if (minImpedance > maxImpedance) {
+                        float temp = minImpedance;
+                        minImpedance = maxImpedance;
+                        maxImpedance = temp;
+                    }
+                    if (minPhase > maxPhase) {
+                        float temp = minPhase;
+                        minPhase = maxPhase;
+                        maxPhase = temp;
+                    }
 
-                chart.invalidate();
+                    if (Math.abs(maxFreq - minFreq) < 0.01f) {
+                        maxFreq = minFreq + 0.01f;
+                    }
+                    if (Math.abs(maxImpedance - minImpedance) < 0.01f) {
+                        maxImpedance = minImpedance + 0.01f;
+                    }
+                    if (Math.abs(maxPhase - minPhase) < 0.01f) {
+                        maxPhase = minPhase + 0.01f;
+                    }
+
+                    bodeMagnitudeDataSet.setValues(bodeMagnitudeCopy);
+                    bodePhaseDataSet.setValues(bodePhaseCopy);
+                    bodeChart.getData().notifyDataChanged();
+                    bodeChart.getXAxis().setAxisMinimum(minFreq);
+                    bodeChart.getXAxis().setAxisMaximum(maxFreq);
+                    bodeChart.getAxisLeft().setAxisMinimum(minImpedance);
+                    bodeChart.getAxisLeft().setAxisMaximum(maxImpedance);
+                    bodeChart.getAxisRight().setAxisMinimum(minPhase);
+                    bodeChart.getAxisRight().setAxisMaximum(maxPhase);
+                    bodeChart.notifyDataSetChanged();
+                    bodeChart.fitScreen();
+                    bodeChart.setVisibleXRangeMaximum(maxFreq - minFreq);
+                    bodeChart.setVisibleYRangeMaximum(maxImpedance - minImpedance, bodeChart.getAxisLeft().getAxisDependency());
+                    bodeChart.setVisibleYRangeMaximum(maxPhase - minPhase, bodeChart.getAxisRight().getAxisDependency());
+                    bodeChart.moveViewToX(minFreq);
+                    bodeChart.invalidate();
+                }
             } catch (Exception e) {
-                Log.e(TAG, "Chart update error: " + e.getMessage(), e);
+                Log.e(TAG, "Charts update error: " + e.getMessage(), e);
             }
         });
     }
@@ -828,7 +839,7 @@ public class EIS3E extends Fragment {
     }
 
     private boolean isUiAvailable() {
-        return chart != null && chart.isShown() && getActivity() != null && !isDetached() && isAdded();
+        return nyquistChart != null && bodeChart != null && nyquistChart.isShown() && bodeChart.isShown() && getActivity() != null && !isDetached() && isAdded();
     }
 
     private void onRunError(Exception e) {

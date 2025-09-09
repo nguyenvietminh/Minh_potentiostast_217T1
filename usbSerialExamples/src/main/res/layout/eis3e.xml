@@ -5,21 +5,31 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:fitsSystemWindows="true"
-    android:padding="6dp"
+    android:padding="16dp"
     android:background="#F5F5F5">
 
     <!-- Spacer to push content down -->
     <Space
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="0.01" />
+        android:layout_weight="0.02" />
 
-    <!-- LineChart của MPAndroidChart chiếm khoảng 60-70% màn hình -->
+    <!-- Nyquist Chart -->
     <com.github.mikephil.charting.charts.LineChart
-        android:id="@+id/chart"
+        android:id="@+id/nyquist_chart"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="7"
+        android:layout_weight="3.5"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="#FFFFFF" />
+
+    <!-- Bode Chart -->
+    <com.github.mikephil.charting.charts.LineChart
+        android:id="@+id/bode_chart"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="3.5"
         android:layout_marginTop="4dp"
         android:layout_marginBottom="4dp"
         android:background="#FFFFFF" />
@@ -30,7 +40,8 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:layout_marginTop="4dp"
-        android:padding="4dp">
+        android:padding="4dp"
+        android:background="#FFFFFF">
 
         <!-- Start Frequency and End Frequency on the same row -->
         <LinearLayout
@@ -38,6 +49,7 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:weightSum="2">
+
             <!-- Start Frequency -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -66,6 +78,7 @@
                     android:padding="4dp"
                     android:background="@drawable/edittext_border_blue" />
             </LinearLayout>
+
             <!-- End Frequency -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -103,6 +116,7 @@
             android:orientation="horizontal"
             android:weightSum="2"
             android:layout_marginTop="2dp">
+
             <!-- Number of Points -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -131,6 +145,7 @@
                     android:padding="4dp"
                     android:background="@drawable/edittext_border_blue" />
             </LinearLayout>
+
             <!-- Number of Scans -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -161,15 +176,15 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Frequency Mode and Plot Type on the same row -->
+        <!-- Frequency Mode and Electrode Mode on the same row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:weightSum="2"
             android:layout_marginTop="2dp"
-            android:padding="4dp"
-            android:background="#FFFFFF">
+            android:padding="2dp">
+
             <!-- Frequency Mode -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -200,10 +215,10 @@
                         android:checked="true"
                         android:text="Sweep"
                         android:textColor="#212121"
-                        android:textSize="12sp"
+                        android:textSize="10sp"
                         android:gravity="center_horizontal"
                         android:textStyle="bold"
-                        android:padding="4dp" />
+                        android:padding="2dp" />
                     <RadioButton
                         android:id="@+id/log_mode"
                         android:layout_width="0dp"
@@ -211,13 +226,14 @@
                         android:layout_weight="1"
                         android:text="Log"
                         android:textColor="#212121"
-                        android:textSize="12sp"
+                        android:textSize="10sp"
                         android:gravity="center_horizontal"
                         android:textStyle="bold"
-                        android:padding="4dp" />
+                        android:padding="2dp" />
                 </RadioGroup>
             </LinearLayout>
-            <!-- Plot Type -->
+
+            <!-- Electrode Mode -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -227,41 +243,41 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Plot Type"
+                    android:text="Electrode Mode"
                     android:textColor="#212121"
                     android:textSize="14sp"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center_horizontal"
                     android:textStyle="bold" />
                 <RadioGroup
-                    android:id="@+id/plot_type_group"
+                    android:id="@+id/electrode_mode_group"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:checkedButton="@+id/nyquist_mode">
+                    android:checkedButton="@+id/two_electrode_mode">
                     <RadioButton
-                        android:id="@+id/nyquist_mode"
+                        android:id="@+id/two_electrode_mode"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:checked="true"
-                        android:text="Nyquist"
+                        android:text="2-E"
                         android:textColor="#212121"
-                        android:textSize="12sp"
+                        android:textSize="10sp"
                         android:gravity="center_horizontal"
                         android:textStyle="bold"
-                        android:padding="4dp" />
+                        android:padding="2dp" />
                     <RadioButton
-                        android:id="@+id/bode_mode"
+                        android:id="@+id/three_electrode_mode"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Bode"
+                        android:text="3-E"
                         android:textColor="#212121"
-                        android:textSize="12sp"
+                        android:textSize="10sp"
                         android:gravity="center_horizontal"
                         android:textStyle="bold"
-                        android:padding="4dp" />
+                        android:padding="2dp" />
                 </RadioGroup>
             </LinearLayout>
         </LinearLayout>
@@ -276,8 +292,7 @@
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
-            android:padding="4dp"
-            android:layout_marginTop="4dp" />
+            android:padding="12dp"
+            android:layout_marginTop="8dp" />
     </LinearLayout>
-
 </LinearLayout>
