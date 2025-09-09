@@ -42,6 +42,7 @@ public class ModeratorMeasurement extends Fragment {
         tabLayout.addTab(tabLayout.newTab().setText("CA"));
         tabLayout.addTab(tabLayout.newTab().setText("SWV"));
         tabLayout.addTab(tabLayout.newTab().setText("CV"));
+        tabLayout.addTab(tabLayout.newTab().setText("DPV"));// dpv
 
         // Hiển thị fragment mặc định (EIS)
         if (savedInstanceState == null) {
@@ -95,6 +96,10 @@ public class ModeratorMeasurement extends Fragment {
             case "CV":
                 fragment = new CV();
                 tag = "cv";
+                break;
+            case "DPV":
+                fragment = new DPV();
+                tag = "dpv";
                 break;
             default:
                 fragment = new EIS3E(); // Mặc định là EIS
