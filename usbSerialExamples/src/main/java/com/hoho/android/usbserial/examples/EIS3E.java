@@ -60,7 +60,7 @@ public class EIS3E extends Fragment {
 
     private static final String INTENT_ACTION_GRANT_USB = BuildConfig.APPLICATION_ID + ".GRANT_USB";
     private static final int WRITE_WAIT_MILLIS = 2000;
-    private static final int READ_WAIT_MILLIS = 1000;
+    private static final int READ_WAIT_MILLIS = 0;
     private static final int MAX_ENTRIES = 1000;
     private static final int MAX_BUFFER_SIZE = 1024 * 1024;
     private static final String TAG = "TerminalFragment";
@@ -190,7 +190,7 @@ public class EIS3E extends Fragment {
             String endFreq = endFreqEdit.getText().toString().trim();
             String numPoints = numPointsEdit.getText().toString().trim();
             String numScans = numScansEdit.getText().toString().trim();
-            int freqMode = freqModeGroup.getCheckedRadioButtonId() == R.id.sweep_mode ? 0 : 1;
+            int freqMode = freqModeGroup.getCheckedRadioButtonId() == R.id.sweep_mode ? 1 : 0;
             int electrodeMode = electrodeModeGroup.getCheckedRadioButtonId() == R.id.two_electrode_mode ? 2 : 3;
 
             // Validate inputs
@@ -520,7 +520,7 @@ public class EIS3E extends Fragment {
             return;
         }
         try {
-            byte[] buffer = new byte[128];
+            byte[] buffer = new byte[4096];
             int len = usbSerialPort.read(buffer, READ_WAIT_MILLIS);
             receive(buffer, len);
         } catch (IOException e) {
@@ -590,7 +590,7 @@ public class EIS3E extends Fragment {
 
                 synchronized (rawEntries) {
                     if (rawEntries.size() >= MAX_ENTRIES) rawEntries.remove(0);
-                    rawEntries.add(new Entry(real, imag));
+                    rawEntries.add(new Entry(real, -imag)); // dấu trừ để đảo ngược trong nyquist
                 }
 
                 synchronized (rawEntries) {

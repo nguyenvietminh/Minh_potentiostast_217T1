@@ -62,7 +62,7 @@ public class SWV extends Fragment {
 
     private static final String INTENT_ACTION_GRANT_USB = BuildConfig.APPLICATION_ID + ".GRANT_USB";
     private static final int WRITE_WAIT_MILLIS = 2000;
-    private static final int READ_WAIT_MILLIS = 1000;
+    private static final int READ_WAIT_MILLIS = 0;
     private static final int MAX_ENTRIES = 1000;
     private static final int MAX_BUFFER_SIZE = 1024 * 1024;
     private static final String TAG = "SWVFragment";

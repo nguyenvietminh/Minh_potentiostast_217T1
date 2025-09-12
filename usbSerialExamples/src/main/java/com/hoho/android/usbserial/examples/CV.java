@@ -64,15 +64,15 @@ public class CV extends Fragment {
 
     private static final String INTENT_ACTION_GRANT_USB = BuildConfig.APPLICATION_ID + ".GRANT_USB";
     private static final int WRITE_WAIT_MILLIS = 2000;
-    private static final int READ_WAIT_MILLIS = 500;
+    private static final int READ_WAIT_MILLIS = 0;
     private static final int MAX_BUFFER_SIZE = 1024 * 1024 * 2;
     private static final String TAG = "CVFragment";
 
     private int deviceId, portNum, baudRate;
-    private List<PointValue> entries = new CopyOnWriteArrayList<>();
-    private List<Double> voltages = new CopyOnWriteArrayList<>();
-    private List<Double> currentRaw = new CopyOnWriteArrayList<>();
-    private List<Double> currentFiltered = new CopyOnWriteArrayList<>();
+    private List<List<PointValue>> entriesByCycle = new CopyOnWriteArrayList<>(); // Dữ liệu cho từng chu kỳ
+    private List<List<Double>> voltagesByCycle = new CopyOnWriteArrayList<>(); // Điện áp cho từng chu kỳ
+    private List<List<Double>> currentRawByCycle = new CopyOnWriteArrayList<>(); // Dòng thô cho từng chu kỳ
+    private List<List<Double>> currentFilteredByCycle = new CopyOnWriteArrayList<>(); // Dòng lọc cho từng chu kỳ
     private List<String> bufferSerial = new CopyOnWriteArrayList<>();
     private int receiverCount = 0;
     private int expectedSamples = 0;
@@ -92,7 +92,7 @@ public class CV extends Fragment {
     private final ExecutorService executorService = Executors.newFixedThreadPool(2);
     private LineChartView lineChart;
     private ProgressBar progressBar;
-    private TextView progressText; // Thêm biến cho TextView
+    private TextView progressText;
     private StringBuilder dataBuffer = new StringBuilder(1024);
     private UsbSerialPort usbSerialPort;
     private UsbPermission usbPermission = UsbPermission.Unknown;
@@ -101,6 +101,16 @@ public class CV extends Fragment {
     private static final long CHART_UPDATE_INTERVAL = 100;
     private boolean isReading = false;
     private int startVoltage, endVoltage, stepVoltage, repeatTimes, numStep;
+    // Mảng màu cho các chu kỳ
+    private final int[] colors = {
+            android.graphics.Color.parseColor("#FF0000"), // Đỏ
+            android.graphics.Color.parseColor("#0000FF"), // Xanh dương
+            android.graphics.Color.parseColor("#00FF00"), // Xanh lá
+            android.graphics.Color.parseColor("#800080"), // Tím
+            android.graphics.Color.parseColor("#FFA500"), // Cam
+            android.graphics.Color.parseColor("#00FFFF"), // Xanh lam
+            android.graphics.Color.parseColor("#FF00FF")  // Hồng
+    };
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -110,13 +120,13 @@ public class CV extends Fragment {
         deviceId = getArguments().getInt("device");
         portNum = getArguments().getInt("port");
         baudRate = getArguments().getInt("baud");
-        entries.clear();
-        voltages.clear();
-        currentRaw.clear();
-        currentFiltered.clear();
+        entriesByCycle.clear();
+        voltagesByCycle.clear();
+        currentRawByCycle.clear();
+        currentFilteredByCycle.clear();
         bufferSerial.clear();
         dataBuffer.setLength(0);
-        Log.d(TAG, "Cleared entries, voltages, and dataBuffer on create");
+        Log.d(TAG, "Cleared all buffers and dataBuffer on create");
     }
 
     @Override
@@ -166,7 +176,7 @@ public class CV extends Fragment {
         View view = inflater.inflate(R.layout.cv, container, false);
         lineChart = view.findViewById(R.id.line_chart);
         progressBar = view.findViewById(R.id.progress_bar);
-        progressText = view.findViewById(R.id.progress_text); // Khởi tạo TextView
+        progressText = view.findViewById(R.id.progress_text);
         if (lineChart == null || progressBar == null || progressText == null) {
             Log.e(TAG, "UI elements missing: lineChart=" + (lineChart == null) + ", progressBar=" + (progressBar == null) + ", progressText=" + (progressText == null));
             return view;
@@ -227,6 +237,10 @@ public class CV extends Fragment {
                 progressBar.setVisibility(View.VISIBLE);
                 progressText.setText("0%");
                 progressText.setVisibility(View.VISIBLE);
+                entriesByCycle.clear();
+                voltagesByCycle.clear();
+                currentRawByCycle.clear();
+                currentFilteredByCycle.clear();
                 send(command);
             } catch (NumberFormatException e) {
                 Toast.makeText(getActivity(), "Invalid number format", Toast.LENGTH_SHORT).show();
@@ -269,10 +283,10 @@ public class CV extends Fragment {
         int id = item.getItemId();
         if (id == R.id.clear) {
             if (isUiAvailable()) {
-                entries.clear();
-                voltages.clear();
-                currentRaw.clear();
-                currentFiltered.clear();
+                entriesByCycle.clear();
+                voltagesByCycle.clear();
+                currentRawByCycle.clear();
+                currentFilteredByCycle.clear();
                 bufferSerial.clear();
                 dataBuffer.setLength(0);
                 progressBar.setProgress(0);
@@ -289,7 +303,7 @@ public class CV extends Fragment {
                 lineChart.setMaximumViewport(viewport);
                 lineChart.setCurrentViewport(viewport);
                 lineChart.setZoomLevel(0, 0, 1f);
-                Log.d(TAG, "Cleared entries, voltages, dataBuffer, and progressBar");
+                Log.d(TAG, "Cleared all buffers, dataBuffer, and progressBar");
             }
             return true;
         } else if (id == R.id.send_break) {
@@ -325,7 +339,7 @@ public class CV extends Fragment {
             return;
         }
 
-        if (voltages.isEmpty() || currentRaw.isEmpty() || currentFiltered.isEmpty()) {
+        if (voltagesByCycle.isEmpty() || currentFilteredByCycle.isEmpty()) {
             mainLooper.post(() -> Toast.makeText(getActivity(), "No data to export", Toast.LENGTH_SHORT).show());
             Log.d(TAG, "Export CSV failed: voltages or currents is empty");
             return;
@@ -342,12 +356,30 @@ public class CV extends Fragment {
                 fos.write(("End Voltage," + endVoltage + ",[mV]\n").getBytes());
                 fos.write(("Step," + stepVoltage + ",[mV]\n").getBytes());
                 fos.write(("Repeat Times," + repeatTimes + ",[times]\n").getBytes());
-                String header = "Voltage (mV),Current Raw (uA),Current Filtered (uA)\n";
-                fos.write(header.getBytes());
+                StringBuilder header = new StringBuilder("Voltage (mV)");
+                for (int i = 0; i < repeatTimes; i++) {
+                    header.append(",Current Cycle ").append(i + 1).append(" (uA)");
+                }
+                header.append("\n");
+                fos.write(header.toString().getBytes());
 
-                for (int i = 0; i < voltages.size(); i++) {
-                    String line = String.format(Locale.US, "%.2f,%.2f,%.2f\n", voltages.get(i), currentRaw.get(i), currentFiltered.get(i));
-                    fos.write(line.getBytes());
+                int maxPoints = 0;
+                for (List<Double> cycleVoltages : voltagesByCycle) {
+                    maxPoints = Math.max(maxPoints, cycleVoltages.size());
+                }
+
+                for (int i = 0; i < maxPoints; i++) {
+                    StringBuilder line = new StringBuilder();
+                    // Voltage (use first cycle's voltages, assuming all cycles have same voltages)
+                    double voltage = voltagesByCycle.get(0).size() > i ? voltagesByCycle.get(0).get(i) : 0.0;
+                    line.append(String.format(Locale.US, "%.2f", voltage));
+                    // Currents for each cycle
+                    for (int cycle = 0; cycle < repeatTimes; cycle++) {
+                        double current = currentFilteredByCycle.get(cycle).size() > i ? currentFilteredByCycle.get(cycle).get(i) : 0.0;
+                        line.append(String.format(Locale.US, ",%.2f", current));
+                    }
+                    line.append("\n");
+                    fos.write(line.toString().getBytes());
                 }
 
                 String filePath = file.getAbsolutePath();
@@ -588,93 +620,98 @@ public class CV extends Fragment {
             }
         }
 
-        for (int i = 0; i < RepeatTimes * 2; i++) {
-            int start = i * (numStep / 2);
-            Log.d(TAG, "Swapping cycle " + i + ", start index: " + start);
-            for (int j = 0; j < numStep / 4; j++) {
-                int idx1 = start + j;
-                int idx2 = start + (numStep / 2 - j - 1);
-                if (idx1 < buff.size() && idx2 < buff.size()) {
-                    String temp = buff.get(idx1);
-                    buff.set(idx1, buff.get(idx2));
-                    buff.set(idx2, temp);
-                    Log.d(TAG, "Swapped indices: " + idx1 + " <-> " + idx2);
+        entriesByCycle.clear();
+        voltagesByCycle.clear();
+        currentRawByCycle.clear();
+        currentFilteredByCycle.clear();
+
+        // Initialize lists for each cycle
+        for (int i = 0; i < RepeatTimes; i++) {
+            entriesByCycle.add(new ArrayList<>());
+            voltagesByCycle.add(new ArrayList<>());
+            currentRawByCycle.add(new ArrayList<>());
+            currentFilteredByCycle.add(new ArrayList<>());
+        }
+
+        // Process data into cycles
+        int pointsPerCycle = numStep;
+        for (int cycle = 0; cycle < RepeatTimes; cycle++) {
+            List<Double> bufferVoltage = new ArrayList<>();
+            List<Double> bufferCurrentRaw = new ArrayList<>();
+            int startIndex = cycle * pointsPerCycle;
+            int endIndex = Math.min(startIndex + pointsPerCycle, buff.size());
+
+            for (int k = startIndex; k < endIndex; k++) {
+                String l = buff.get(k);
+                String[] parts = l.split(";");
+                if (parts.length != 2) {
+                    Log.w(TAG, "Invalid data parts: " + l);
+                    continue;
+                }
+                String currentStr = parts[1].toLowerCase();
+                if (currentStr.equals("inf") || currentStr.equals("-inf")) {
+                    currentStr = bufferCurrentRaw.isEmpty() ? "0" : String.valueOf(bufferCurrentRaw.get(bufferCurrentRaw.size() - 1) / -25000);
+                    Log.w(TAG, "Replaced inf value with: " + currentStr);
+                }
+                try {
+                    double current = Double.parseDouble(currentStr) * -25000;
+                    bufferCurrentRaw.add(current);
+
+                    double voltage;
+                    if (bufferVoltage.isEmpty()) {
+                        voltage = S_Vol;
+                    } else if (k % pointsPerCycle == 0) {
+                        voltage = S_Vol;
+                    } else if (((k / (pointsPerCycle / 2)) % 2) == 0) {
+                        voltage = bufferVoltage.get(bufferVoltage.size() - 1) + Step;
+                    } else if (k % (pointsPerCycle / 2) == 0) {
+                        voltage = bufferVoltage.get(bufferVoltage.size() - 1);
+                    } else {
+                        voltage = bufferVoltage.get(bufferVoltage.size() - 1) - Step;
+                    }
+                    bufferVoltage.add(voltage);
+                } catch (NumberFormatException e) {
+                    Log.d(TAG, "Data parse error: " + l + ", error: " + e.getMessage());
                 }
             }
-        }
 
-        entries.clear();
-        voltages.clear();
-        currentRaw.clear();
-        currentFiltered.clear();
-
-        List<Double> bufferVoltage = new ArrayList<>();
-        List<Double> bufferCurrentRaw = new ArrayList<>();
-
-        for (int k = 0; k < buff.size(); k++) {
-            String l = buff.get(k);
-            String[] parts = l.split(";");
-            if (parts.length != 2) {
-                Log.w(TAG, "Invalid data parts: " + l);
-                continue;
-            }
-            String currentStr = parts[1].toLowerCase();
-            if (currentStr.equals("inf") || currentStr.equals("-inf")) {
-                currentStr = bufferCurrentRaw.isEmpty() ? "0" : String.valueOf(bufferCurrentRaw.get(bufferCurrentRaw.size() - 1) / -25000);
-                Log.w(TAG, "Replaced inf value with: " + currentStr);
-            }
-            try {
-                double current = Double.parseDouble(currentStr) * -25000;
-                bufferCurrentRaw.add(current);
-                Log.d(TAG, "Raw current: " + currentStr + ", Converted current: " + current);
-
-                double voltage;
-                if (bufferVoltage.isEmpty()) {
-                    voltage = S_Vol;
-                } else if (k % numStep == 0) {
-                    voltage = S_Vol;
-                } else if (((k / (numStep / 2)) % 2) == 0) {
-                    voltage = bufferVoltage.get(bufferVoltage.size() - 1) + Step;
-                } else if (k % (numStep / 2) == 0) {
-                    voltage = bufferVoltage.get(bufferVoltage.size() - 1);
-                } else {
-                    voltage = bufferVoltage.get(bufferVoltage.size() - 1) - Step;
+            // Apply smoothing filter
+            List<Double> bufferCurrentFiltered = new ArrayList<>();
+            if (bufferCurrentRaw.size() > 0) {
+                bufferCurrentFiltered.add(bufferCurrentRaw.get(0));
+                if (bufferCurrentRaw.size() > 1) {
+                    double avg = (bufferCurrentRaw.get(0) + bufferCurrentRaw.get(1)) / 2;
+                    bufferCurrentFiltered.add(Math.round(avg * 1000.0) / 1000.0);
                 }
-                bufferVoltage.add(voltage);
-            } catch (NumberFormatException e) {
-                Log.d(TAG, "Data parse error: " + l + ", error: " + e.getMessage());
+                for (int i = 2; i < bufferCurrentRaw.size(); i++) {
+                    double avg = (bufferCurrentRaw.get(i) + bufferCurrentRaw.get(i - 1) + bufferCurrentRaw.get(i - 2)) / 3;
+                    bufferCurrentFiltered.add(Math.round(avg * 1000.0) / 1000.0);
+                }
+                while (bufferCurrentFiltered.size() < bufferCurrentRaw.size()) {
+                    bufferCurrentFiltered.add(bufferCurrentRaw.get(bufferCurrentRaw.size() - 1));
+                    Log.d(TAG, "Padded filtered current with last raw value");
+                }
             }
+
+            // Store data for this cycle
+            for (int i = 0; i < bufferVoltage.size(); i++) {
+                float v = bufferVoltage.get(i).floatValue();
+                float c = bufferCurrentFiltered.get(i).floatValue() / 1000; // Scale to µA (10³)
+                entriesByCycle.get(cycle).add(new PointValue(v, c));
+            }
+            voltagesByCycle.get(cycle).addAll(bufferVoltage);
+            currentRawByCycle.get(cycle).addAll(bufferCurrentRaw);
+            currentFilteredByCycle.get(cycle).addAll(bufferCurrentFiltered);
+
+            Log.d(TAG, "Processed cycle " + (cycle + 1) + ": " + bufferVoltage.size() + " points");
         }
 
-        List<Double> bufferCurrentFiltered = new ArrayList<>();
-        if (bufferCurrentRaw.size() > 0) {
-            bufferCurrentFiltered.add(bufferCurrentRaw.get(0));
-            if (bufferCurrentRaw.size() > 1) {
-                double avg = (bufferCurrentRaw.get(0) + bufferCurrentRaw.get(1)) / 2;
-                bufferCurrentFiltered.add(Math.round(avg * 1000.0) / 1000.0);
+        Log.d(TAG, "Processed " + buff.size() + " total points, expected: " + expectedSamples);
+        for (int cycle = 0; cycle < RepeatTimes; cycle++) {
+            for (int i = Math.max(0, voltagesByCycle.get(cycle).size() - 5); i < voltagesByCycle.get(cycle).size(); i++) {
+                Log.d(TAG, "Cycle " + (cycle + 1) + " point " + i + ": Voltage=" + voltagesByCycle.get(cycle).get(i) +
+                        ", Current=" + currentFilteredByCycle.get(cycle).get(i));
             }
-            for (int i = 2; i < bufferCurrentRaw.size(); i++) {
-                double avg = (bufferCurrentRaw.get(i) + bufferCurrentRaw.get(i - 1) + bufferCurrentRaw.get(i - 2)) / 3;
-                bufferCurrentFiltered.add(Math.round(avg * 1000.0) / 1000.0);
-            }
-            while (bufferCurrentFiltered.size() < bufferCurrentRaw.size()) {
-                bufferCurrentFiltered.add(bufferCurrentRaw.get(bufferCurrentRaw.size() - 1));
-                Log.d(TAG, "Padded filtered current with last raw value");
-            }
-        }
-
-        for (int i = 0; i < bufferVoltage.size(); i++) {
-            float v = bufferVoltage.get(i).floatValue();
-            float c = bufferCurrentFiltered.get(i).floatValue() / 1000;
-            entries.add(new PointValue(v, c));
-        }
-        voltages.addAll(bufferVoltage);
-        currentRaw.addAll(bufferCurrentRaw);
-        currentFiltered.addAll(bufferCurrentFiltered);
-
-        Log.d(TAG, "Processed " + bufferVoltage.size() + " points, expected: " + expectedSamples);
-        for (int i = Math.max(0, bufferVoltage.size() - 10); i < bufferVoltage.size(); i++) {
-            Log.d(TAG, "Final point " + i + ": Voltage=" + bufferVoltage.get(i) + ", Current=" + bufferCurrentFiltered.get(i));
         }
         updateChart();
     }
@@ -688,9 +725,12 @@ public class CV extends Fragment {
 
         mainLooper.post(() -> {
             try {
-                List<PointValue> entriesCopy = new ArrayList<>(entries);
-                List<Double> voltagesCopy = new ArrayList<>(voltages);
-                Log.d(TAG, "Plotting " + entriesCopy.size() + " points, expected: " + expectedSamples);
+                List<List<PointValue>> entriesCopy = new ArrayList<>();
+                for (List<PointValue> cycle : entriesByCycle) {
+                    entriesCopy.add(new ArrayList<>(cycle));
+                }
+                Log.d(TAG, "Plotting " + entriesCopy.size() + " cycles, total points: " +
+                        entriesCopy.stream().mapToInt(List::size).sum());
 
                 if (entriesCopy.isEmpty()) {
                     Log.d(TAG, "No data to plot, resetting chart to default range");
@@ -715,23 +755,33 @@ public class CV extends Fragment {
                     return;
                 }
 
-                for (int i = Math.max(0, entriesCopy.size() - 10); i < entriesCopy.size(); i++) {
-                    Log.d(TAG, "Plotted point " + i + ": x=" + entriesCopy.get(i).getX() + "mV, y=" + entriesCopy.get(i).getY() + " (scaled)");
-                }
-
-                Line line = new Line(entriesCopy)
-                        .setColor(android.graphics.Color.parseColor("#ff1212"))
-                        .setCubic(false)
-                        .setHasPoints(false)
-                        .setHasLines(true)
-                        .setStrokeWidth(2);
-                LineChartData data = new LineChartData(Collections.singletonList(line));
-
+                List<Line> lines = new ArrayList<>();
                 float minCurrent = Float.MAX_VALUE, maxCurrent = Float.MIN_VALUE;
-                for (PointValue entry : entriesCopy) {
-                    minCurrent = Math.min(minCurrent, entry.getY());
-                    maxCurrent = Math.max(maxCurrent, entry.getY());
+                float minVoltage = Float.MAX_VALUE, maxVoltage = Float.MIN_VALUE;
+
+                // Create a Line for each cycle
+                for (int cycle = 0; cycle < entriesCopy.size(); cycle++) {
+                    List<PointValue> cycleEntries = entriesCopy.get(cycle);
+                    if (cycleEntries.isEmpty()) continue;
+                    int color = colors[cycle % colors.length]; // Cycle through colors
+                    Line line = new Line(cycleEntries)
+                            .setColor(color)
+                            .setCubic(false)
+                            .setHasPoints(false)
+                            .setHasLines(true)
+                            .setStrokeWidth(2);
+                    lines.add(line);
+
+                    // Calculate min/max for viewport
+                    for (PointValue entry : cycleEntries) {
+                        minCurrent = Math.min(minCurrent, entry.getY());
+                        maxCurrent = Math.max(maxCurrent, entry.getY());
+                        minVoltage = Math.min(minVoltage, entry.getX());
+                        maxVoltage = Math.max(maxVoltage, entry.getX());
+                    }
                 }
+
+                LineChartData data = new LineChartData(lines);
 
                 float currentRange = maxCurrent - minCurrent;
                 float currentPadding = Math.max(currentRange * 0.3f, 0.5f);
@@ -750,13 +800,6 @@ public class CV extends Fragment {
                     float temp = minCurrent;
                     minCurrent = maxCurrent;
                     maxCurrent = temp;
-                }
-
-                float minVoltage = Float.MAX_VALUE, maxVoltage = Float.MIN_VALUE;
-                for (Double voltage : voltagesCopy) {
-                    float v = voltage.floatValue();
-                    minVoltage = Math.min(minVoltage, v);
-                    maxVoltage = Math.max(maxVoltage, v);
                 }
 
                 minVoltage = Math.min(minVoltage, (float) startVoltage - 200);
